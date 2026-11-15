@@ -159,3 +159,61 @@ func shooterTravelsWithAttempt() throws {
     #expect(started?.shooter == sighting)
     #expect(resolved?.shooter == sighting)
 }
+
+@MainActor
+@Test("An attempt opened and abandoned on the same frame keeps its shooter")
+func shooterKeptWhenAttemptResolvesAsItOpens() throws {
+    let rim = HoopGeometry(center: CGPoint(x: 0.5, y: 0.70), verticalRadius: 0.012, horizontalRadius: 0.045)
+    let tracker = ShotTracker()
+    tracker.setUserRim(rim)
+
+    let sighting = ShooterSighting(
+        playerID: 7, releaseFrame: 0, releaseTime: 0, releaseBox: .zero,
+        takeOffFrame: 0, takeOffTime: 0, takeOffPoint: CGPoint(x: 0.15, y: 0.1)
+    )
+    var lookups = 0
+    tracker.locateShooter = { _ in
+        lookups += 1
+        return sighting
+    }
+
+    var started: ShotAttempt?
+    var resolved: ShotAttempt?
+    tracker.onEvent = { event in
+        switch event {
+        case .attemptStarted(let attempt): started = attempt
+        case .attemptResolved(let attempt): resolved = attempt
+        default: break
+        }
+    }
+
+    // Seen high above the rim, then lost for longer than the tracking gap, then back
+    // lower down, over the hoop: opened late from the rim zone and, because of the gap,
+    // abandoned on that same frame.
+    let radius: CGFloat = 0.022
+    let gap = ShotDetectorConfig().maxTrackingGapFrames
+    let balls: [(frame: Int, centre: CGPoint)] = [
+        (1, CGPoint(x: 0.5, y: 0.95)),
+        (2 + gap, CGPoint(x: 0.5, y: 0.80)),
+    ]
+    for ball in balls {
+        tracker.beginFrame(ball.frame, timeSeconds: Double(ball.frame) / 30)
+        tracker.ingestBall(
+            boundingBox: CGRect(
+                x: ball.centre.x - radius, y: ball.centre.y - radius,
+                width: radius * 2, height: radius * 2
+            ),
+            confidence: 0.9,
+            frameID: ball.frame
+        )
+    }
+    // The next frame commits the last sighting.
+    tracker.beginFrame(3 + gap, timeSeconds: Double(3 + gap) / 30)
+
+    let attempt = try #require(resolved)
+    #expect(attempt.result == .abandoned)
+    #expect(attempt.id == started?.id)
+    #expect(lookups == 1)
+    #expect(started?.shooter == sighting)
+    #expect(attempt.shooter == sighting)
+}
