@@ -125,7 +125,10 @@ class VisionTracker {
         self.shotTracker = ShotTracker(config: configuration.shotDetector)
         self.playerTracker = PlayerTracker(config: configuration.players)
         self.possessionTracker = PossessionTracker(config: configuration.possession)
-        self.playerDetectionStats = PlayerDetectionStats(passInterval: configuration.players.detectionInterval)
+        self.playerDetectionStats = PlayerDetectionStats(
+            passInterval: configuration.players.detectionInterval,
+            config: configuration.players
+        )
         print("DEBUG: TRACKER CREATED")
 
         setOverlayUpdates(true)
@@ -253,7 +256,15 @@ class VisionTracker {
                 nil
             }
 
-        let visible = trackPlayers(fullFrame.map { (PlayerDetection.players(in: $0.results), $0.source) })
+        let visible = trackPlayers(fullFrame.map {
+            (
+                PlayerDetection.players(
+                    in: $0.results,
+                    minimumConfidence: configuration.players.lowConfidence
+                ),
+                $0.source
+            )
+        })
 
         if identityTracker != nil {
             updateIdentities(of: visible, pixelBuffer: pixelBuffer, orientation: orientation)

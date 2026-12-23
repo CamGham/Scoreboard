@@ -412,7 +412,7 @@ struct ShotTimelineView: View {
                 value: String(format: "%.2f per sample", stats.meanCountChange)
             )
             LabeledContent(
-                "Below 0.6 floor",
+                String(format: "Below %.2g floor", stats.acceptedConfidence),
                 value: String(format: "%.0f%% of boxes", stats.belowAcceptedShare * 100)
             )
         } header: {

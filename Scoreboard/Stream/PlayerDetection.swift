@@ -13,12 +13,15 @@ struct PlayerDetection: Equatable {
     let boundingBox: CGRect
     let confidence: Float
 
-    /// The players in a set of model results, down to the lowest confidence worth
-    /// counting.
-    static func players(in results: [VNRecognizedObjectObservation]) -> [PlayerDetection] {
+    /// The players in a set of model results, down to `minimumConfidence` — the lowest
+    /// the tracker will use, since what is dropped here never reaches it.
+    static func players(
+        in results: [VNRecognizedObjectObservation],
+        minimumConfidence: Float
+    ) -> [PlayerDetection] {
         results
             .filter { $0.labels.first?.identifier == ObjectType.player.rawValue }
-            .filter { $0.confidence >= PlayerDetectionStats.floorConfidence }
+            .filter { $0.confidence >= minimumConfidence }
             .map { PlayerDetection(boundingBox: $0.boundingBox, confidence: $0.confidence) }
     }
 }
@@ -39,7 +42,8 @@ struct PlayerSample: Codable, Equatable {
 /// - **Count** — how many players a frame yields, and how often it yields none.
 /// - **Persistence** — the share of players that were also there in the previous
 ///   sample. Low persistence means boxes flicker, which the tracker has to coast through.
-/// - **Confidence** — how many boxes fall below the 0.6 floor a track starts from.
+/// - **Confidence** — how many boxes fall below `acceptedConfidence`, which a track
+///   needs to start.
 /// - **Tracker comparison** — how many players the tracker showed on the same frames.
 /// - **Track lifetimes** (`tracking`) — whether identities hold or keep restarting.
 ///
@@ -49,13 +53,18 @@ struct PlayerDetectionStats: Codable, Equatable {
 
     /// The floor the tracker seeds new tracks from. Count and persistence are judged at
     /// this level so they compare like with like.
-    static let acceptedConfidence: Float = 0.6
+    ///
+    /// The run's own `PlayerTracker.Config.highConfidence`, saved because the counts mean
+    /// nothing without it.
+    let acceptedConfidence: Float
 
-    /// Below this a box isn't counted at all — it only feeds the confidence buckets.
-    static let floorConfidence: Float = 0.25
+    /// Below this a box isn't counted at all; between this and `acceptedConfidence` it
+    /// only feeds the confidence buckets. The run's own `lowConfidence`.
+    let floorConfidence: Float
 
-    /// Upper edges of the confidence buckets below `acceptedConfidence`.
-    static let bucketEdges: [Float] = [0.4, acceptedConfidence]
+    /// Upper edges of the confidence buckets below `acceptedConfidence`. The lower one
+    /// never passes it, so an accepted box can't land in a bucket below.
+    private var bucketEdges: [Float] { [min(0.4, acceptedConfidence), acceptedConfidence] }
 
     /// Overlap with a box in the previous sample needed to count a player as persisting.
     /// Generous on purpose — a player moves a little between samples, and a strict
@@ -140,10 +149,37 @@ struct PlayerDetectionStats: Codable, Equatable {
         case sampledFrames, sweepSamples, acceptedDetections, countHistogram
         case confidenceBuckets, pairedFrames, pairedDetections, persistedDetections
         case countChangeSum, trackedPlayerSum, tracking
+        case acceptedConfidence, floorConfidence
     }
 
-    init(passInterval: Int? = nil) {
+    /// - Parameter config: the settings of the tracker these stats are about.
+    init(passInterval: Int? = nil, config: PlayerTracker.Config = PlayerTracker.Config()) {
         self.passInterval = passInterval
+        self.acceptedConfidence = config.highConfidence
+        self.floorConfidence = config.lowConfidence
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+
+        // Runs from before these were saved all used these values. Written out, not read
+        // from the config's defaults, which are free to change.
+        acceptedConfidence = try container.decode(.acceptedConfidence, or: 0.6)
+        floorConfidence = try container.decode(.floorConfidence, or: 0.25)
+
+        passInterval = try container.decodeIfPresent(Int.self, forKey: .passInterval)
+        sampledFrames = try container.decode(Int.self, forKey: .sampledFrames)
+        sweepSamples = try container.decode(Int.self, forKey: .sweepSamples)
+        passSamples = try container.decode(Int.self, forKey: .passSamples)
+        acceptedDetections = try container.decode(Int.self, forKey: .acceptedDetections)
+        countHistogram = try container.decode([Int].self, forKey: .countHistogram)
+        confidenceBuckets = try container.decode([Int].self, forKey: .confidenceBuckets)
+        pairedFrames = try container.decode(Int.self, forKey: .pairedFrames)
+        pairedDetections = try container.decode(Int.self, forKey: .pairedDetections)
+        persistedDetections = try container.decode(Int.self, forKey: .persistedDetections)
+        countChangeSum = try container.decode(Int.self, forKey: .countChangeSum)
+        trackedPlayerSum = try container.decode(Int.self, forKey: .trackedPlayerSum)
+        tracking = try container.decodeIfPresent(TrackingSummary.self, forKey: .tracking)
     }
 
     // MARK: Derived
@@ -196,14 +232,14 @@ struct PlayerDetectionStats: Codable, Equatable {
         case .pass: passSamples += 1
         }
 
-        for detection in detections where detection.confidence >= Self.floorConfidence {
-            let bucket = Self.bucketEdges.firstIndex { detection.confidence < $0 }
-                ?? Self.bucketEdges.count
+        for detection in detections where detection.confidence >= floorConfidence {
+            let bucket = bucketEdges.firstIndex { detection.confidence < $0 }
+                ?? bucketEdges.count
             confidenceBuckets[bucket] += 1
         }
 
         let accepted = detections
-            .filter { $0.confidence >= Self.acceptedConfidence }
+            .filter { $0.confidence >= acceptedConfidence }
             .map(\.boundingBox)
 
         acceptedDetections += accepted.count

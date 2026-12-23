@@ -55,6 +55,65 @@ func bucketsConfidence() {
     #expect(stats.belowAcceptedShare == 0.5)
 }
 
+@Test("Boxes are counted against the thresholds the tracker was given")
+func countsByTheTrackersThresholds() {
+    var config = PlayerTracker.Config()
+    config.highConfidence = 0.8
+    config.lowConfidence = 0.1
+
+    var stats = PlayerDetectionStats(config: config)
+    stats.record(
+        frameID: 1,
+        detections: [
+            player(at: 0.1, 0.1, confidence: 0.05),
+            player(at: 0.3, 0.1, confidence: 0.15),
+            player(at: 0.5, 0.1, confidence: 0.7),
+            player(at: 0.7, 0.1, confidence: 0.9),
+        ],
+        previous: nil,
+        trackedPlayers: 0,
+        source: .pass
+    )
+
+    #expect(stats.confidenceBuckets == [1, 1, 1])
+    #expect(stats.acceptedDetections == 1)
+}
+
+@Test("An accepted box is never counted as below the floor, however low the floor is set")
+func lowAcceptedThresholdBuckets() {
+    var config = PlayerTracker.Config()
+    config.highConfidence = 0.3
+    config.lowConfidence = 0.1
+
+    var stats = PlayerDetectionStats(config: config)
+    stats.record(
+        frameID: 1,
+        detections: [
+            player(at: 0.1, 0.1, confidence: 0.2),
+            player(at: 0.5, 0.1, confidence: 0.35),
+        ],
+        previous: nil,
+        trackedPlayers: 0,
+        source: .pass
+    )
+
+    #expect(stats.acceptedDetections == 1)
+    #expect(stats.confidenceBuckets == [1, 0, 1])
+}
+
+@Test("The thresholds a run was counted at survive a save and load")
+func thresholdsRoundTrip() throws {
+    var config = PlayerTracker.Config()
+    config.highConfidence = 0.8
+    config.lowConfidence = 0.1
+    let stats = PlayerDetectionStats(passInterval: 3, config: config)
+
+    let decoded = try JSONDecoder().decode(PlayerDetectionStats.self, from: JSONEncoder().encode(stats))
+    #expect(decoded == stats)
+    #expect(decoded.acceptedConfidence == 0.8)
+    #expect(decoded.floorConfidence == 0.1)
+}
+
 @Test("A crowded frame is counted in the top bin")
 func crowdedFrameIsCapped() {
     let crowd = (0..<14).map { player(at: CGFloat($0) * 0.07, 0.1) }
@@ -211,4 +270,7 @@ func probeEraStatsLoad() throws {
     #expect(stats.passSamples == 6)
     #expect(stats.tracking == nil)
     #expect(stats.meanPlayersTracked == 1.2)
+    // Not saved then, so read as what every run used at the time.
+    #expect(stats.acceptedConfidence == 0.6)
+    #expect(stats.floorConfidence == 0.25)
 }
