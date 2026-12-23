@@ -762,6 +762,14 @@ struct VideoView: View {
 
         finishingStep = "Re-checking who's who…"
         Task {
+            // Pausing lets the frame in hand finish, so the trackers may still be changing
+            // for a moment: wait for the loop to let go, and for the shots that frame found
+            // to reach the game state, before reading any of it. No time limit — unlike a
+            // snapshot, nothing is waiting on us, and the overlay says what's happening.
+            let tracker = videoProcessor.tracker
+            _ = await settle(until: { !videoProcessor.isLoopRunning })
+            _ = await settle(until: { tracker.gameState.eventsHandled >= tracker.eventsSent })
+
             // Before saving, so the run keeps identities corrected with the whole clip.
             await videoProcessor.tracker.finishIdentities()
 

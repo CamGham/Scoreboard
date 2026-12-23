@@ -149,8 +149,23 @@ final class ShotTracker {
 
         let events = detector.process(observation: observation, rim: rimTracker.geometry)
 
+        // An attempt opened late, over the rim, can be resolved on the frame it opened,
+        // so both events arrive here together. By then the detector has no attempt in
+        // flight to keep the shooter on, so the resolved copy gets it from here.
+        var shooters: [UUID: ShooterSighting] = [:]
         for event in events {
-            onEvent?(attachingShooter(to: event))
+            let event = attachingShooter(to: event)
+
+            switch event {
+            case .attemptStarted(let attempt):
+                shooters[attempt.id] = attempt.shooter
+                onEvent?(event)
+            case .attemptResolved(var attempt) where attempt.shooter == nil:
+                attempt.shooter = shooters[attempt.id]
+                onEvent?(.attemptResolved(attempt))
+            default:
+                onEvent?(event)
+            }
         }
 
         publishSnapshot(frameID: observation.frameID)

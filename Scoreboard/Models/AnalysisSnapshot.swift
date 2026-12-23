@@ -109,18 +109,6 @@ struct AnalysisSnapshot: Codable, Equatable {
         )
     }
 
-    /// Wait for `condition`, checking every few milliseconds. False if it isn't true
-    /// within `limit`.
-    @MainActor
-    private static func settle(within limit: Duration, until condition: () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + limit
-        while !condition() {
-            guard ContinuousClock.now < deadline else { return false }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        return true
-    }
-
     // MARK: Restore
 
     /// A processor for `asset` that carries on from here: built with the saved settings,
